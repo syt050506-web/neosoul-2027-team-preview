@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<link rel="icon" href="data:,">
+<title>Private preview</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,BlinkMacSystemFont,sans-serif}
+body{margin:0;min-height:100svh;background:#10110f;color:#f4eee6;display:grid;place-items:center}
+main{max-width:27rem;padding:2rem}h1{font-size:clamp(1.6rem,4vw,2.25rem);line-height:1.14;letter-spacing:-.04em;margin:0 0 .7rem}
+p{font-size:1rem;line-height:1.6;color:#c9c3bb;margin:0}button{margin-top:1.2rem;border:1px solid #625b50;border-radius:.35rem;background:transparent;color:inherit;padding:.6rem 1rem;font:inherit;cursor:pointer}
+</style>
+</head>
+<body>
+<main aria-live="polite" aria-busy="true">
+<h1>Opening preview</h1><p>Preparing your private session.</p>
+<button type="button" hidden>Try again</button>
+<noscript><p>Enable JavaScript to open the private preview.</p></noscript>
+</main>
+<script>
+(async function () {
+  'use strict';
+  const sessionSlot = 'local-preview:d5afe86f4df9eccb:' + location.pathname;
+  const initialFragment = location.hash.slice(1);
+  const provided = initialFragment.startsWith('k=');
+  const fromLink = provided ? initialFragment.slice(2) : '';
+  const panel = document.querySelector('main');
+
+  function message(title, details, retry) {
+    document.title = title;
+    panel.setAttribute('aria-busy', 'false');
+    panel.querySelector('h1').textContent = title;
+    panel.querySelector('p').textContent = details;
+    panel.querySelector('button').hidden = !retry;
+  }
+  if (provided) {
+    // The application can use normal hash routes without exposing the key to
+    // its code, outbound links, referrers or a copied application URL.
+    history.replaceState(history.state, '', location.pathname + location.search);
+  }
+  let value = fromLink;
+  if (!provided) {
+    try { value = sessionStorage.getItem(sessionSlot) || ''; } catch {}
+  }
+  if (!provided && !value) {
+    message('Private link required', 'Open the complete private link shared with you to view this preview.', false);
+    return;
+  }
+  if (!crypto.subtle) {
+    message('Secure connection required', 'Open this preview using HTTPS or localhost.', false);
+    return;
+  }
+  if (!/^[A-Za-z0-9_-]{43}$/.test(value)) {
+    message('Unable to unlock preview', 'Open the complete private link again.', false);
+    return;
+  }
+  const retry = panel.querySelector('button');
+  async function unlock() {
+    retry.hidden = true;
+    let packed;
+    try {
+      const response = await fetch(new URL('./application.bin', location.href), {
+        credentials: 'omit', referrerPolicy: 'no-referrer', mode: 'same-origin', redirect: 'error'
+      });
+      if (!response.ok) throw Error('Unavailable');
+      packed = new Uint8Array(await response.arrayBuffer());
+    } catch {
+      message('Preview unavailable', 'The preview file could not be loaded. Check your connection and try again.', true);
+      return;
+    }
+    let source;
+    try {
+      const raw = Uint8Array.from(atob(value.replace(/-/g,'+').replace(/_/g,'/')+'='), c=>c.charCodeAt(0));
+      const key = await crypto.subtle.importKey('raw', raw, {name:'AES-GCM'}, false, ['decrypt']);
+      raw.fill(0);
+      const clear = await crypto.subtle.decrypt({name:'AES-GCM',iv:packed.slice(0,12),tagLength:128}, key, packed.subarray(12));
+      source = new TextDecoder('utf-8',{fatal:true}).decode(clear);
+    } catch {
+      message('Unable to unlock preview', 'The private link is invalid or the preview file has changed. Open the current private link.', false);
+      return;
+    }
+    // Tab-scoped only. Refresh and internal hash routes survive while the
+    // app's own participant records retain their usual same-origin storage.
+    try { sessionStorage.setItem(sessionSlot,value); } catch {}
+    document.open();
+    document.write(source);
+    document.close();
+  }
+  retry.addEventListener('click', unlock);
+  await unlock();
+})().catch(function(){
+  document.querySelector('h1').textContent='Unable to open preview';
+  document.querySelector('p').textContent='Open the complete private link in a browser with Web Crypto support.';
+  document.querySelector('main').setAttribute('aria-busy','false');
+});
+</script>
+</body>
+</html>
